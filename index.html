@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Collage Maker</title>
+
+<style>
+body {
+    margin: 0;
+    font-family: Arial;
+    display: flex;
+    height: 100vh;
+}
+
+/* LEFT PANEL */
+#tools {
+    width: 150px;
+    background: #222;
+    color: white;
+    padding: 10px;
+}
+
+button {
+    width: 100%;
+    padding: 10px;
+    margin-bottom: 10px;
+    cursor: pointer;
+}
+
+/* CENTER */
+#canvas-container {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: #eee;
+}
+
+canvas {
+    border: 2px solid black;
+    background: white;
+}
+
+/* RIGHT PANEL */
+#controls {
+    width: 200px;
+    background: #f4f4f4;
+    padding: 10px;
+}
+</style>
+</head>
+
+<body>
+
+<!-- LEFT -->
+<div id="tools">
+    <button id="blurBtn">Blur Tool</button>
+    <button id="textBtn">Add Text</button>
+<hr>
+
+<h4>Text Tools</h4>
+
+<label>Font Size</label>
+<input type="number" id="fontSize" value="20">
+
+<label>Color</label>
+<input type="color" id="fontColor" value="#000000">
+
+<label>Font</label>
+<select id="fontFamily">
+    <option value="Arial">Arial</option>
+    <option value="Verdana">Verdana</option>
+    <option value="Courier New">Courier</option>
+    <option value="Times New Roman">Times</option>
+</select>
+
+<label>
+    <input type="checkbox" id="bold"> Bold
+</label>
+
+<label>
+    <input type="checkbox" id="italic"> Italic
+</label>
+
+</div>
+
+<!-- CENTER -->
+<div id="canvas-container">
+    <canvas id="canvas"></canvas>
+</div>
+
+<!-- RIGHT -->
+<div id="controls">
+    <label>Width:</label>
+    <input type="number" id="widthInput" value="600"><br><br>
+
+    <label>Height:</label>
+    <input type="number" id="heightInput" value="400"><br><br>
+
+    <button id="resizeCanvas">Apply Size</button>
+
+
+<hr>
+
+<h4>Grid</h4>
+
+<label>Vertical Lines</label>
+<input type="number" id="gridCols" value="4">
+
+<label>Horizontal Lines</label>
+<input type="number" id="gridRows" value="4">
+
+<label>
+  <input type="checkbox" id="toggleGrid" checked> Show Grid
+</label>
+
+
+<button id="downloadBtn">Download PNG</button>
+</div>
+
+<script>
+function drawGrid() {
+    if (!toggleGrid.checked) return;
+
+    const cols = parseInt(gridCols.value);
+    const rows = parseInt(gridRows.value);
+
+    const cellW = canvas.width / cols;
+    const cellH = canvas.height / rows;
+
+    ctx.strokeStyle = "rgba(0,0,0,0.2)";
+    ctx.lineWidth = 1;
+
+    // vertical lines
+    for (let i = 1; i < cols; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * cellW, 0);
+        ctx.lineTo(i * cellW, canvas.height);
+        ctx.stroke();
+    }
+
+    // horizontal lines
+    for (let j = 1; j < rows; j++) {
+        ctx.beginPath();
+        ctx.moveTo(0, j * cellH);
+        ctx.lineTo(canvas.width, j * cellH);
+        ctx.stroke();
+    }
+}
+
+
+
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+let elements = [];
+let selected = null;
+let dragging = false;
+let resizing = false;
+let blurMode = false;
+
+let offsetX, offsetY;
+let startW, startH;
+
+canvas.width = 600;
+canvas.height = 400;
+
+// DRAW
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // draw elements first
+    elements.forEach(el => {
+        if (el.type === "image") {
+            ctx.drawImage(el.img, el.x, el.y, el.w, el.h);
+
+            if (el === selected) {
+                ctx.fillStyle = "red";
+                ctx.fillRect(el.x + el.w - 8, el.y + el.h - 8, 16, 16);
+            }
+
+        } else if (el.type === "text") {
+            let style = "";
+            if (el.bold) style += "bold ";
+            if (el.italic) style += "italic ";
+            style += el.fontSize + "px " + el.fontFamily;
+
+            ctx.font = style;
+            ctx.fillStyle = el.color;
+            ctx.fillText(el.text, el.x, el.y);
+        }
+    });
+
+    // 🔥 draw grid ON TOP (like guide)
+    drawGrid();
+}
+
+gridCols.oninput = draw;
+gridRows.oninput = draw;
+toggleGrid.onchange = draw;
+
+// RESIZE CANVAS
+resizeCanvas.onclick = () => {
+    canvas.width = widthInput.value;
+    canvas.height = heightInput.value;
+    draw();
+};
+
+// DRAG DROP
+canvas.addEventListener("dragover", e => e.preventDefault());
+
+canvas.addEventListener("drop", e => {
+    e.preventDefault();
+    const file = e.dataTransfer.files[0];
+    const img = new Image();
+    img.src = URL.createObjectURL(file);
+
+    img.onload = () => {
+        elements.push({
+            type: "image",
+            img,
+            x: 50,
+            y: 50,
+            w: img.width / 2,
+            h: img.height / 2,
+            ratio: img.width / img.height
+        });
+        draw();
+    };
+});
+
+// MOUSE DOWN
+canvas.addEventListener("mousedown", e => {
+    const x = e.offsetX;
+    const y = e.offsetY;
+
+    if (blurMode) {
+        blurArea(x, y);
+        return;
+    }
+
+    selected = null;
+
+    // loop reverse (top-most first)
+    for (let i = elements.length - 1; i >= 0; i--) {
+        let el = elements[i];
+
+        let w = el.w || 100;
+        let h = el.h || 20;
+
+        // resize handle detection
+        if (
+            el.type === "image" &&
+            x > el.x + w - 10 &&
+            y > el.y + h - 10
+        ) {
+            selected = el;
+            resizing = true;
+            startW = el.w;
+            startH = el.h;
+
+            // bring to front
+            elements.splice(i, 1);
+            elements.push(el);
+
+            return;
+        }
+
+        // normal selection
+        if (
+            x > el.x && x < el.x + w &&
+            y > el.y - 20 && y < el.y + h
+        ) {
+            selected = el;
+            dragging = true;
+            offsetX = x - el.x;
+            offsetY = y - el.y;
+
+            // bring to front
+            elements.splice(i, 1);
+            elements.push(el);
+
+            break;
+        }else if (el.type === "text") {
+    const newText = prompt("Edit text:", el.text);
+    if (newText !== null) {
+        el.text = newText;
+    }
+}
+    }
+
+    draw();
+});
+
+// MOUSE MOVE
+canvas.addEventListener("mousemove", e => {
+    const x = e.offsetX;
+    const y = e.offsetY;
+
+    if (blurMode) {
+        if (e.buttons === 1) blurArea(x, y);
+        return;
+    }
+
+    if (resizing && selected) {
+        let dx = x - selected.x;
+
+        selected.w = dx;
+        selected.h = dx / selected.ratio; // lock aspect ratio
+
+        draw();
+    }
+
+    if (dragging && selected) {
+        selected.x = x - offsetX;
+        selected.y = y - offsetY;
+        draw();
+    }
+});
+
+// MOUSE UP
+canvas.addEventListener("mouseup", () => {
+    dragging = false;
+    resizing = false;
+});
+
+// TEXT
+textBtn.onclick = () => {
+    const text = prompt("Enter text:");
+    if (!text) return;
+
+elements.push({
+    type: "text",
+    text,
+    x: 100,
+    y: 100,
+    fontSize: 20,
+    color: "#000000",
+    fontFamily: "Arial",
+    bold: false,
+    italic: false
+});
+
+    draw();
+};
+
+// BLUR
+blurBtn.onclick = () => {
+    blurMode = !blurMode;
+    alert("Blur Mode: " + (blurMode ? "ON" : "OFF"));
+};
+
+// BLUR FUNCTION
+function blurArea(x, y) {
+    const size = 20;
+    const imgData = ctx.getImageData(x, y, size, size);
+    const data = imgData.data;
+
+    let r=0,g=0,b=0,count=0;
+
+    for (let i=0;i<data.length;i+=4){
+        r+=data[i];
+        g+=data[i+1];
+        b+=data[i+2];
+        count++;
+    }
+
+    r/=count; g/=count; b/=count;
+
+    for (let i=0;i<data.length;i+=4){
+        data[i]=r;
+        data[i+1]=g;
+        data[i+2]=b;
+    }
+
+    ctx.putImageData(imgData, x, y);
+}
+
+function updateTextStyle() {
+    if (selected && selected.type === "text") {
+        selected.fontSize = parseInt(fontSize.value);
+        selected.color = fontColor.value;
+        selected.fontFamily = fontFamily.value;
+        selected.bold = bold.checked;
+        selected.italic = italic.checked;
+        draw();
+    }
+}
+
+// attach listeners
+fontSize.oninput = updateTextStyle;
+fontColor.oninput = updateTextStyle;
+fontFamily.onchange = updateTextStyle;
+bold.onchange = updateTextStyle;
+italic.onchange = updateTextStyle;
+
+
+downloadBtn.onclick = () => {
+    // temporarily hide grid for clean export
+    const gridState = toggleGrid.checked;
+    toggleGrid.checked = false;
+
+    draw(); // redraw without grid
+
+    const link = document.createElement("a");
+    link.download = "collage.png";
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+
+    // restore grid
+    toggleGrid.checked = gridState;
+    draw();
+};
+</script>
+</body>
+</html>
